@@ -1,0 +1,48 @@
+name: ci
+on:
+  pull_request: { branches: [main] }
+  push: { branches: [main] }
+  schedule: [{ cron: "0 7 * * *" }]   # nightly: spike profile
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env: { DRM_ENV: dev, DRM_AUDIT_FILE: /tmp/ci.audit.jsonl }
+    defaults: { run: { working-directory: fc-drm-server } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: fc-drm-server }
+      - uses: actions/checkout@v4
+        with: { repository: "${{ github.repository_owner }}/fc-contracts", path: fc-contracts }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: fc-drm-server/.nvmrc }
+      - name: 1. Compile
+        run: ./gradlew compileKotlin compileTestKotlin
+      - name: 2. Unit + integration (Ktor test host, no network)
+        run: ./gradlew test buildFatJar
+      - name: Start server
+        run: |
+          java -jar build/libs/fc-drm-server-all.jar > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf localhost:8090/health && break; sleep 1; done
+      - name: 3. Contract (Newman against fc-contracts/openapi/drm.yaml)
+        run: npx --yes newman@6.2.1 run postman/fc-drm-server.postman_collection.json --reporters cli,junit --reporter-junit-export reports/newman.xml
+      - name: 4. E2E (package encrypted fixture, decrypt with server-issued key)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && sh scripts/package-fixture.sh && bash scripts/e2e-decrypt.sh
+      - uses: grafana/setup-k6-action@v1
+      - name: 5. Load smoke (correctness thresholds; latency thresholds once CI baselines exist)
+        if: github.event_name != 'schedule'
+        run: k6 run --summary-export reports/k6-smoke.json load/license.js
+      - name: 5. Nightly spike (live-event thundering herd)
+        if: github.event_name == 'schedule'
+        run: PROFILE=spike k6 run --summary-export reports/k6-spike.json load/license.js
+      - name: Audit chain verifies after all runs
+        run: python3 scripts/verify-audit.py /tmp/ci.audit.jsonl
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: reports, path: "reports/\nbuild/test-results/\nserver.log" }
+      - name: Open an issue on nightly failure
+        if: failure() && github.event_name == 'schedule'
+        run: gh issue create --title "Nightly load failed $(date -u +%F)" --body "See run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        env: { GH_TOKEN: "${{ github.token }}" }

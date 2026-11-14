@@ -1,0 +1,17 @@
+.gradle/
+build/
+.idea/
+.DS_Store
+node_modules/
+reports/
+fixtures/packaged/
+*.audit.jsonl
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.jks
+*.keystore
+*.apk
+*.aab

@@ -1,0 +1,368 @@
+{
+  "info": {
+    "name": "fc-drm-server contract",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Contract tests against fc-contracts/openapi/drm.yaml. Run with Newman against a server started with DRM_ENV=dev."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8090"
+    },
+    {
+      "key": "secret",
+      "value": "dev-only-secret-change-me-0123456789abcdef"
+    },
+    {
+      "key": "sdKid",
+      "value": "ASNFZ4mrze8BI0VniavN7w"
+    },
+    {
+      "key": "hdKid",
+      "value": "_ty6mHZUMhD-3LqYdlQyEA"
+    }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "exec": [
+          "// Mint an HS256 entitlement token for this request (dev secret only).",
+          "const b64u = (wa) => CryptoJS.enc.Base64.stringify(wa).replace(/=+$/,'').replace(/\\+/g,'-').replace(/\\//g,'_');",
+          "const enc = (o) => b64u(CryptoJS.enc.Utf8.parse(JSON.stringify(o)));",
+          "if (!pm.collectionVariables.get('runId')) pm.collectionVariables.set('runId', 'newman-' + Date.now());",
+          "const sid = pm.request.headers.get('X-Test-Session') || 'contract-1';",
+          "const h = enc({alg:'HS256',typ:'JWT'});",
+          "const p = enc({sub: pm.collectionVariables.get('runId'), dev:'newman', tid:'frog-prince', sid, exp: Math.floor(Date.now()/1000)+300, ter:'US'});",
+          "pm.variables.set('token', h + '.' + p + '.' + b64u(CryptoJS.HmacSHA256(h + '.' + p, pm.collectionVariables.get('secret'))));"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "GET /health",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/health"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));",
+              "pm.test('status ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST clearkey without token \u2192 401 problem",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/clearkey",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"kids\":[\"{{sdKid}}\"]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('401', () => pm.response.to.have.status(401));",
+              "pm.test('problem+json', () => pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json'));",
+              "pm.test('type unauthenticated', () => pm.expect(pm.response.json().type).to.eql('unauthenticated'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST clearkey \u2192 200 W3C ClearKey license",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/clearkey",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"kids\":[\"{{sdKid}}\"],\"type\":\"temporary\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));",
+              "const b = pm.response.json();",
+              "pm.test('type temporary', () => pm.expect(b.type).to.eql('temporary'));",
+              "pm.test('one oct key for the requested kid', () => { pm.expect(b.keys).to.have.lengthOf(1); pm.expect(b.keys[0].kty).to.eql('oct'); pm.expect(b.keys[0].kid).to.eql(pm.collectionVariables.get('sdKid')); });",
+              "pm.test('base64url, no padding', () => pm.expect(b.keys[0].k).to.match(/^[A-Za-z0-9_-]{22}$/));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST renew \u2192 200 lease",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/renew",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));",
+              "pm.test('lease shape', () => { const b = pm.response.json(); pm.expect(b.sessionId).to.eql('contract-1'); pm.expect(new Date(b.expiresAt).getTime()).to.be.above(Date.now()); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST renew with usage report \u2192 200",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/renew",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"positionSec\":300.5,\"playedSec\":298,\"engagement\":\"active\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST renew claiming more than a lease \u2192 400",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/renew",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"playedSec\":601}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400', () => pm.response.to.have.status(400));",
+              "pm.test('bad_request', () => pm.expect(pm.response.json().type).to.eql('bad_request'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST clearkey HD kid \u2192 403 tier_not_allowed",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/clearkey",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"kids\":[\"{{hdKid}}\"]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('403', () => pm.response.to.have.status(403));",
+              "pm.test('tier_not_allowed', () => pm.expect(pm.response.json().type).to.eql('tier_not_allowed'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST clearkey empty kids \u2192 400",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/clearkey",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"kids\":[]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('400', () => pm.response.to.have.status(400));",
+              "pm.test('bad_request', () => pm.expect(pm.response.json().type).to.eql('bad_request'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST renew unknown session \u2192 404",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/renew",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "X-Test-Session",
+            "value": "never-licensed"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('404', () => pm.response.to.have.status(404));",
+              "pm.test('unknown_session', () => pm.expect(pm.response.json().type).to.eql('unknown_session'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST release \u2192 204",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/release",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"playedSec\":95,\"positionSec\":100,\"engagement\":\"active\",\"endReason\":\"completed\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST release again \u2192 404",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/v1/license/release",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"playedSec\":95,\"positionSec\":100,\"engagement\":\"active\",\"endReason\":\"completed\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('404', () => pm.response.to.have.status(404));",
+              "pm.test('unknown_session', () => pm.expect(pm.response.json().type).to.eql('unknown_session'));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
