@@ -16,3 +16,4 @@ fixtures/packaged/
 *.apk
 *.aab
 __pycache__/
+widevine-test-signer.json

@@ -1,3 +1,4 @@
 [
-  { "titleId": "angel-one-widevine", "licenseUrl": "https://cwip-shaka-proxy.appspot.com/no_auth", "tier": "SD" }
+  { "titleId": "angel-one-widevine", "licenseUrl": "https://cwip-shaka-proxy.appspot.com/no_auth", "tier": "SD" },
+  { "titleId": "fc-widevine-test", "licenseUrl": "https://proxy.uat.widevine.com/proxy?provider=widevine_test", "tier": "SD" }
 ]

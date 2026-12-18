@@ -12,7 +12,9 @@ DRM license service for fire_channel. It implements `fc-contracts/openapi/drm.ya
 
 **Widevine (proxied):** `/v1/license/widevine` runs the same entitlement, tier policy, lease and audit checks, then forwards the opaque challenge to the title's upstream Widevine license server (`DRM_WIDEVINE_TITLES_FILE`; dev: `fixtures/widevine-titles.json`, Google's public test proxy for Google's demo content). Proven on a Roku TV 2026-12-17. The client's security level isn't parsed from the challenge yet, so it's treated as software (SD only).
 
-**Not yet:** our own Widevine-packaged content, PlayReady and FairPlay licenses. `scripts/playready.py` writes PlayReady signalling for CENC DASH, but the Roku tested (G402X) has PlayReady deprecated.
+**Our own Widevine content:** `scripts/widevine.py <source.mp4> <content_id> <out_dir> --signer-file widevine-test-signer.json` gets a key from Google's Widevine test key server, encrypts with ffmpeg (CENC AES-CTR) and adds Widevine signalling. Licenses for it come from Google's test proxy (`fixtures/widevine-titles.json`). The signer file is git-ignored: `{"signer": "widevine_test", "keyHex": "…", "ivHex": "…"}` with the test credentials published in Google's Shaka Packager docs. Played on a Roku TV 2026-12-17.
+
+**Not yet:** PlayReady and FairPlay licenses. `scripts/playready.py` writes PlayReady signalling for CENC DASH, but the Roku tested (G402X) has PlayReady deprecated.
 
 **Tokens:** Bearer header, or `?token=` in the license URL for players that send headers to every request (Roku sends content headers to the CDN with every segment).
 
