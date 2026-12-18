@@ -1,7 +1,7 @@
 plugins { alias(libs.plugins.kotlin.jvm); alias(libs.plugins.kotlin.serialization); alias(libs.plugins.ktor) }
 group = "com.firechannel"; version = "0.1.0"
 application { mainClass.set("com.firechannel.drm.MainKt") }
-kotlin { jvmToolchain(17) }
+kotlin { jvmToolchain(22) }
 dependencies {
     implementation(libs.ktor.server.core); implementation(libs.ktor.server.netty)
     implementation(libs.ktor.server.content.negotiation); implementation(libs.ktor.server.status.pages)
