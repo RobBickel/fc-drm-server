@@ -20,7 +20,8 @@ val SD_KEY = ContentKey(kidHex = "0123456789abcdef0123456789abcdef", keyHex = "0
 val HD_KEY = ContentKey(kidHex = "fedcba9876543210fedcba9876543210", keyHex = "ffeeddccbbaa99887766554433221100", titleId = "frog-prince", tier = Tier.HD)
 val OTHER_TITLE_KEY = ContentKey(kidHex = "11111111111111111111111111111111", keyHex = "22222222222222222222222222222222", titleId = "sintel", tier = Tier.SD)
 
-fun testDeps(clock: FakeClock = FakeClock(), softwareMaxTier: Tier = Tier.SD, maxStreams: Int = 2, dev: Boolean = false, corsOrigins: List<String> = emptyList()) = Deps(
+fun testDeps(clock: FakeClock = FakeClock(), softwareMaxTier: Tier = Tier.SD, maxStreams: Int = 2, dev: Boolean = false, corsOrigins: List<String> = emptyList(),
+             widevine: WidevineSources = WidevineSources(emptyList()), upstream: LicenseUpstream = LicenseUpstream { _, _ -> error("no upstream in this test") }) = Deps(
     tokens = Tokens(SECRET.toByteArray(), clock),
     keys = KeyStore(listOf(SD_KEY, HD_KEY, OTHER_TITLE_KEY)),
     policy = Policy(softwareMaxTier = softwareMaxTier),
@@ -29,6 +30,8 @@ fun testDeps(clock: FakeClock = FakeClock(), softwareMaxTier: Tier = Tier.SD, ma
     clock = clock,
     dev = dev,
     corsOrigins = corsOrigins,
+    widevine = widevine,
+    upstream = upstream,
 )
 
 fun Deps.token(sub: String = "acct-1", sid: String = "sess-1", tid: String = "frog-prince", ttl: Duration = Duration.ofMinutes(30), ter: String? = "US") =

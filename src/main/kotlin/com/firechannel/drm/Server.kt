@@ -19,6 +19,9 @@ class Deps(
     val dev: Boolean = false,
     /** Browser origins allowed to call the license API (web and webOS clients). */
     val corsOrigins: List<String> = emptyList(),
+    /** Per-title upstream Widevine license servers. */
+    val widevine: WidevineSources = WidevineSources(emptyList()),
+    val upstream: LicenseUpstream = HttpUpstream(),
 )
 
 @Serializable data class DevEntitlementRequest(val titleId: String, val sessionId: String, val accountRef: String = "dev-account", val territory: String? = "US", val deviceId: String = "dev-device")
@@ -83,9 +86,14 @@ fun Application.module(deps: Deps) {
         return if (problems.isEmpty()) Result.success(u) else Result.failure(IllegalArgumentException(problems.joinToString("; ")))
     }
 
-    /** Verifies the bearer token, auditing and answering 401 on failure. */
+    /**
+     * Verifies the entitlement token, auditing and answering 401 on failure. Bearer header first; a `token` query
+     * parameter is accepted for players that can only add headers to every request (Roku sends content headers to the
+     * CDN with each segment, so a header token would leak into CDN logs). This server doesn't log request URLs.
+     */
     suspend fun ApplicationCall.entitlement(): Entitlement? {
         val token = request.headers[HttpHeaders.Authorization]?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
+            ?: request.queryParameters["token"]?.trim()
         val r: TokenResult = if (token.isNullOrEmpty()) TokenResult.Invalid("missing") else deps.tokens.verify(token)
         return when (r) {
             is TokenResult.Valid -> r.claims
@@ -129,6 +137,39 @@ fun Application.module(deps: Deps) {
             }
             audit(call, e, allowed.map { it.kidHex }, "granted", null)
             call.respond(ClearKeyLicense(allowed.map { Jwk(kid = hexToB64(it.kidHex), k = hexToB64(it.keyHex)) }))
+        }
+
+        // Widevine: our checks, then the opaque challenge goes to the title's upstream license server.
+        // The challenge's client security level isn't parsed yet, so it's treated as software: SD keys only (§3.3).
+        post("/v1/license/widevine") {
+            val e = call.entitlement() ?: return@post
+            val body = call.receive<ByteArray>()
+            val source = deps.widevine.find(e.tid)
+            if (source == null) {
+                audit(call, e, emptyList(), "denied", "not_entitled")
+                return@post call.problem(HttpStatusCode.Forbidden, "not_entitled", "no Widevine source for title ${e.tid}")
+            }
+            suspend fun forward(): UpstreamResponse? = runCatching { deps.upstream.post(source.licenseUrl, body) }.getOrNull()
+            if (isServiceCertificateRequest(body)) {
+                val r = forward() ?: return@post call.problem(HttpStatusCode.BadGateway, "upstream_error", "certificate request failed")
+                return@post call.respondBytes(r.body, ContentType.Application.OctetStream, HttpStatusCode.fromValue(r.status))
+            }
+            if (!deps.policy.allows("software", ContentKey("", "", source.titleId, source.tier))) {
+                audit(call, e, emptyList(), "denied", "tier_not_allowed")
+                return@post call.problem(HttpStatusCode.Forbidden, "tier_not_allowed", "title tier ${source.tier} needs hardware-backed DRM")
+            }
+            if (!deps.leases.acquire(e.sub, e.sid)) {
+                audit(call, e, emptyList(), "denied", "concurrency_limit")
+                return@post call.problem(HttpStatusCode.TooManyRequests, "concurrency_limit", "account is at its concurrent-stream limit")
+            }
+            val r = forward()
+            if (r == null || r.status !in 200..299) {
+                deps.leases.release(e.sub, e.sid)
+                audit(call, e, emptyList(), "denied", "upstream_error")
+                return@post call.problem(HttpStatusCode.BadGateway, "upstream_error", "upstream license server answered ${r?.status ?: "nothing"}")
+            }
+            audit(call, e, emptyList(), "granted", null)
+            call.respondBytes(r.body, ContentType.Application.OctetStream)
         }
 
         post("/v1/license/renew") {

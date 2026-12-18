@@ -21,6 +21,8 @@ fun main() {
         audit = AuditLog(Path.of(env["DRM_AUDIT_FILE"] ?: "drm.audit.jsonl"), clock, env["DRM_AUDIT_PARTITIONS"]?.toInt() ?: 8),
         clock = clock,
         dev = dev,
+        widevine = (env["DRM_WIDEVINE_TITLES_FILE"] ?: if (dev) "fixtures/widevine-titles.json" else null)
+            ?.let { WidevineSources.load(Path.of(it)) } ?: WidevineSources(emptyList()),
         corsOrigins = (env["DRM_CORS_ORIGINS"] ?: if (dev) "http://localhost:5173,http://localhost:4173" else "").split(',').map { it.trim() }.filter { it.isNotEmpty() },
     )
     java.util.concurrent.Executors.newSingleThreadScheduledExecutor { Thread(it, "lease-sweeper").apply { isDaemon = true } }
