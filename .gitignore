@@ -15,3 +15,4 @@ fixtures/packaged/
 *.keystore
 *.apk
 *.aab
+__pycache__/
